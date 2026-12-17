@@ -1,0 +1,270 @@
+/* orca-wallpaper-engine — Orca surface mapping.
+ * Active only while a wallpaper layer is mounted (html[data-orca-we-wallpaper]).
+ * dsh-wallpaper-engine's own CSS paints the wallpaper (.we-layer, z-index:-2) and
+ * its panels; this sheet makes Orca's opaque theme tokens translucent so the
+ * wallpaper shows through, and follows the engine's glass knobs when the glass
+ * theme is on (body[data-we-glass-page]). */
+
+html[data-orca-we-wallpaper] body {
+  --orca-we-alpha: 0.45;
+  --orca-we-float-alpha: 0.70;
+  --orca-we-blur: 18px;
+  --orca-we-sat: 1.4;
+  --orca-we-rgb: 12 18 25;
+}
+html[data-orca-we-wallpaper][data-orca-we-glass] body {
+  --orca-we-alpha: calc(var(--we-glass-alpha, 0.15) + 0.22);
+  --orca-we-float-alpha: calc(var(--we-floaters-alpha, 0.55) + 0.2);
+  --orca-we-blur: var(--we-blur, 22px);
+  --orca-we-sat: var(--we-saturate, 1.6);
+}
+
+/* Page canvases: fully clear so the wallpaper is the backdrop. */
+html[data-orca-we-wallpaper] body {
+  background: transparent !important;
+}
+/* A single contrast veil, independent of the number of nested panes. */
+html[data-orca-we-wallpaper] #root {
+  background: rgb(3 7 12 / 24%) !important;
+}
+html[data-orca-we-wallpaper] #root :is(.app-shell-frame, [data-workspace-shell-content],
+  .tab-group-canvas, .native-chat-pane-shell, [data-native-chat-root], [data-native-chat-scroll],
+  [data-native-chat-dock], [data-native-chat-dock-clip], [data-native-chat-dock-pinned]),
+html[data-orca-we-wallpaper] #root [data-workspace-shell-content][data-shell-card-below-header]::before {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+html[data-orca-we-wallpaper] body {
+  --background: transparent !important;
+  --app-canvas: transparent !important;
+  --chat-canvas: transparent !important;
+  --shell-frame: transparent !important;
+  --sidebar: rgb(var(--orca-we-rgb) / calc(var(--orca-we-alpha) * 0.8)) !important;
+  --worktree-sidebar: rgb(var(--orca-we-rgb) / calc(var(--orca-we-alpha) * 0.8)) !important;
+  --tab-bar: transparent !important;
+  --tab-active: transparent !important;
+  --editor-surface: transparent !important;
+  --panel-surface: transparent !important;
+  --orca-pane-surface: transparent !important;
+  --orca-pane-title-bg: transparent !important;
+  --card: rgb(var(--orca-we-rgb) / var(--orca-we-float-alpha)) !important;
+  --popover: rgb(var(--orca-we-rgb) / var(--orca-we-float-alpha)) !important;
+  --floating-surface: rgb(var(--orca-we-rgb) / var(--orca-we-float-alpha)) !important;
+  --dialog-surface: rgb(var(--orca-we-rgb) / var(--orca-we-float-alpha)) !important;
+  --notice-surface: rgb(var(--orca-we-rgb) / var(--orca-we-float-alpha)) !important;
+  --chat-code-block: rgb(var(--orca-we-rgb) / calc(var(--orca-we-alpha) + 0.12)) !important;
+}
+
+/* 强制右侧主内容区背景全透明 */
+html[data-orca-we-wallpaper] #root :is([data-workspace-shell-content], .native-chat-pane-shell, [data-native-chat-root]) {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Orca can set its own chat scheme inline, independently of the app theme. */
+html[data-orca-we-wallpaper] :is(body, #root, [data-native-chat-root], .native-chat-appearance,
+  [data-sidebar-content-shell], [data-right-sidebar-panel-column]) {
+  --foreground: #f3f7fc !important;
+  --muted-foreground: #c4cfdd !important;
+  --sidebar-foreground: #e8f0fa !important;
+  --worktree-sidebar-foreground: #e8f0fa !important;
+  --tab-active-foreground: #fff !important;
+  --tab-inactive-foreground: #ccd6e2 !important;
+  --tab-unfocused-active-foreground: #e6edf6 !important;
+  --chat-canvas: transparent !important;
+  --chat-pane: transparent !important;
+  --chat-foreground: #f6f8fc !important;
+  --chat-foreground-strong: #fff !important;
+  --chat-foreground-faint: #c9d5e3 !important;
+  --chat-hint: #c9d5e3 !important;
+  --chat-composer-surface: rgb(12 18 25 / var(--orca-we-alpha)) !important;
+  --chat-composer-border: #ffffff38 !important;
+  --chat-code-surface: #0a1019b5 !important;
+  --chat-code-foreground: #edf6ff !important;
+  --chat-inline-code-surface: #101b28a8 !important;
+  --chat-user-surface: #142433b8 !important;
+  --border: rgba(255, 255, 255, 0.07) !important;
+  --sidebar-border: rgba(255, 255, 255, 0.07) !important;
+  --worktree-sidebar-border: rgba(255, 255, 255, 0.07) !important;
+  --worktree-sidebar-section-divider: rgba(255, 255, 255, 0.07) !important;
+  --popover-foreground: #eef5fd !important;
+  --card-foreground: #eef5fd !important;
+  --accent: #384b61 !important;
+  --accent-foreground: #fff !important;
+  --sidebar-accent: #32485c !important;
+  --sidebar-accent-foreground: #fff !important;
+  --worktree-sidebar-accent: #32485c !important;
+  --worktree-sidebar-accent-foreground: #fff !important;
+  color: var(--foreground) !important;
+}
+html[data-orca-we-wallpaper] [data-native-chat-scroll] { text-shadow: 0 1px 3px #000b; }
+html[data-orca-we-wallpaper] #root :is([data-app-left-column], [data-sidebar-content-shell]:not([data-app-left-column] *)) {
+  background: rgb(10 16 24 / calc(0.06 + var(--orca-side-alpha, 0.14))) !important;
+  -webkit-backdrop-filter: blur(var(--orca-side-blur)) saturate(var(--orca-we-sat));
+  backdrop-filter: blur(var(--orca-side-blur)) saturate(var(--orca-we-sat));
+  position: relative;
+  z-index: 30;
+  border-radius: 0 var(--we-left-sidebar-radius, 14px) var(--we-left-sidebar-radius, 14px) 0;
+  box-shadow: inset -1px 0 rgb(255 255 255 / 7%) !important;
+  --orca-side-alpha: var(--we-left-sidebar-alpha, 0.14);
+  --orca-side-blur: var(--we-left-sidebar-blur, var(--orca-we-blur));
+}
+html[data-orca-we-wallpaper] #root .titlebar-left-floating {
+  background: transparent !important;
+  border-right-color: transparent !important;
+}
+html[data-orca-we-wallpaper] #root .titlebar-left-floating :is(button, a, [role="button"], .titlebar-no-drag) {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+html[data-orca-we-wallpaper] #root [data-right-sidebar-panel-column] {
+  background: transparent !important;
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-orca-we-wallpaper] #root :is(.titlebar, [data-workspace-shell-content] > div:first-child, [data-shell-top-strip], [data-tab-group-strip-id]) :is(.titlebar-icon-button, button, button *) {
+  color: #eef5fd !important;
+}
+html[data-orca-we-wallpaper] #root :is([data-app-left-column], [data-right-sidebar-panel-column]) :is([data-sidebar-content-shell], [data-slot="sidebar"], [data-slot="sidebar-inner"], [data-sidebar="sidebar"], aside, .bg-worktree-sidebar, .bg-sidebar),
+html[data-orca-we-wallpaper] #root [data-app-left-column] :is([data-left-column-list], .scrollbar-sleek-parent:has(> [data-sidebar-content-shell]), [data-sidebar-content-viewport], .titlebar-left:not(.titlebar-left-floating)) {
+  box-shadow: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+}
+html[data-orca-we-wallpaper] #root .workspace-sidebar-seam {
+  border-left-color: transparent !important;
+}
+html[data-orca-we-wallpaper] #root [data-right-sidebar-open] > :first-child {
+  border-left-color: rgba(255, 255, 255, 0.07) !important;
+}
+html[data-orca-we-wallpaper] #root [data-workspace-shell-content] {
+  border-color: rgba(255, 255, 255, 0.07) !important;
+}
+html[data-orca-we-wallpaper] #root [data-native-chat-root] :is(h1, h2, h3, p, span) {
+  color: inherit;
+}
+html[data-orca-we-wallpaper] #root .native-chat-composer-card {
+  background: var(--chat-composer-surface) !important;
+  border-color: var(--chat-composer-border) !important;
+  box-shadow: inset 0 1px #ffffff1a, 0 8px 28px #0004;
+  position: relative;
+  isolation: isolate;
+  backdrop-filter: none !important;
+}
+html[data-orca-we-wallpaper] #root .native-chat-composer-card > :not(style) {
+  background: transparent !important;
+}
+/* Share the upstream pseudo-element so popovers don't get a second filter. */
+html[data-orca-we-wallpaper] #root .native-chat-composer-card::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  pointer-events: none; border-radius: inherit;
+  backdrop-filter: blur(var(--orca-we-blur)) saturate(var(--orca-we-sat));
+}
+html[data-orca-we-wallpaper] #root .native-chat-composer-card :is(textarea,[contenteditable=true]) {
+  color: var(--chat-foreground) !important;
+  background: transparent !important;
+}
+html[data-orca-we-wallpaper] #root .native-chat-composer-card textarea::placeholder { color: #c9d5e3; }
+html[data-orca-we-wallpaper] [role="dialog"],
+html[data-orca-we-wallpaper] [role="menu"],
+html[data-orca-we-wallpaper] [role="listbox"],
+html[data-orca-we-wallpaper] [data-radix-popper-content-wrapper] > * {
+  -webkit-backdrop-filter: blur(var(--orca-we-blur)) saturate(var(--orca-we-sat));
+  backdrop-filter: blur(var(--orca-we-blur)) saturate(var(--orca-we-sat));
+}
+
+/* Monaco & xterm: let the pane surface carry the tint (Orca's own xterm store
+ * is switched to transparent mode by orca-bridge; this covers the DOM layers). */
+html[data-orca-we-wallpaper] .monaco-editor,
+html[data-orca-we-wallpaper] .monaco-editor .margin,
+html[data-orca-we-wallpaper] .monaco-editor-background,
+html[data-orca-we-wallpaper] .monaco-editor .minimap,
+html[data-orca-we-wallpaper] .terminal-pane-root,
+html[data-orca-we-wallpaper] .terminal-pane-root .pane,
+html[data-orca-we-wallpaper] [data-active-terminal-surface],
+html[data-orca-we-wallpaper] .xterm,
+html[data-orca-we-wallpaper] .xterm .xterm-viewport,
+html[data-orca-we-wallpaper] .xterm .xterm-screen {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html[data-orca-we-wallpaper]:not(.dark) .xterm-screen canvas,
+html[data-orca-we-wallpaper] [data-terminal-pane-scheme="light"] .xterm-screen canvas {
+  filter: invert(1) hue-rotate(180deg);
+  mix-blend-mode: screen;
+}
+
+/* Orca Studio right-docked sidebar (dsh-wallpaper-engine style). */
+#orca-we-studio {
+  position: fixed;
+  top: var(--app-header-height, 36px);
+  right: 0;
+  bottom: 0;
+  z-index: 2147483000;
+  width: min(432px, 92vw);
+  display: flex;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(100%);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  -webkit-app-region: no-drag;
+}
+#orca-we-studio[data-open] {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateX(0);
+}
+#orca-we-studio .orca-we-studio__panel {
+  width: 100%;
+  height: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 14px 0 0 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgb(12 18 26 / 0.72);
+  color: #f4f7fa;
+  color-scheme: dark;
+  --dsw-alias-label-primary: #f4f7fa;
+  --dsw-alias-label-secondary: #d2dce7;
+  --dsw-alias-label-tertiary: #bdcad9;
+  --dsw-alias-label-caption: #b4c4d4;
+  --dsw-alias-label-dimmed: #c3cfdd;
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.38);
+  -webkit-backdrop-filter: blur(26px) saturate(1.55);
+  backdrop-filter: blur(26px) saturate(1.55);
+}
+#orca-we-studio .orca-we-studio__head > svg { width: 24px; height: 24px; }
+#orca-we-studio .we-tabs { overflow-x: auto; background: rgba(255, 255, 255, 0.05); border-radius: 10px; padding: 3px; }
+#orca-we-studio .we-tabs__tab { color: #dce7f5; min-height: 30px; }
+#orca-we-studio .we-tabs__tab--active { color: #fff; background: #17687a; border-radius: 8px; }
+#orca-we-studio .we-picker__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#orca-we-studio .we-picker__card-head { color: #f4f7fa; }
+#orca-we-studio :focus-visible, #orca-we-fab:focus-visible { outline: 2px solid #4cbfd7; outline-offset: 2px; }
+#orca-we-studio .orca-we-studio__head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font: 600 13px/1.4 var(--app-font-family, system-ui);
+}
+#orca-we-studio .orca-we-studio__title { flex: 1; }
+#orca-we-studio .orca-we-studio__btn {
+  border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04); color: inherit;
+  border-radius: 8px; padding: 3px 10px; cursor: pointer; font: inherit; font-weight: 500;
+}
+#orca-we-studio .orca-we-studio__btn:hover { background: rgba(255, 255, 255, 0.12); }
+#orca-we-studio .orca-we-studio__body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; }
+
+#orca-we-fab {
+  position: fixed; top: 0; right: auto; z-index: 2147482000;
+  width: 44px; height: 44px; padding: 0; border: 0;
+  touch-action: none; user-select: none; filter: drop-shadow(0 2px 4px #03091495);
+  background: transparent; pointer-events: auto !important; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0.96; transition: opacity 160ms ease;
+  -webkit-app-region: no-drag !important;
+}
+#orca-we-fab:hover { opacity: 1; filter: drop-shadow(0 0 5px #e4eeff85); }
+#orca-we-fab[data-dragging] { cursor: ew-resize; }
+#orca-we-fab svg { width: 32px; height: 32px; }
+#orca-we-fab * { pointer-events: none; -webkit-app-region: no-drag; }

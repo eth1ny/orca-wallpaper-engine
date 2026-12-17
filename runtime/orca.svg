@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+  <defs>
+    <linearGradient id="owe-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#222832"/>
+      <stop offset=".55" stop-color="#11151b"/>
+      <stop offset="1" stop-color="#07090d"/>
+    </linearGradient>
+    <linearGradient id="owe-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#8bb4e8" stop-opacity=".16"/>
+    </linearGradient>
+    <linearGradient id="owe-silver" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#aeb8c4"/>
+      <stop offset=".35" stop-color="#ffffff"/>
+      <stop offset=".68" stop-color="#d2dbe6"/>
+      <stop offset="1" stop-color="#828d9c"/>
+    </linearGradient>
+    <linearGradient id="owe-sheen" x1="16" y1="18" x2="48" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".05"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#owe-tile)" stroke="url(#owe-rim)" stroke-width="1.2"/>
+  <path d="M13 38C18.5 23 27 23 32 32C37 41 45.5 41 51 26" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="8.5" stroke-linecap="round"/>
+  <path d="M13 38C18.5 23 27 23 32 32C37 41 45.5 41 51 26" fill="none" stroke="url(#owe-silver)" stroke-width="4.6" stroke-linecap="round"/>
+  <path d="M14.2 36.2C19.2 24.4 26.6 24.4 31.4 31.4" fill="none" stroke="url(#owe-sheen)" stroke-width="1.3" stroke-linecap="round"/>
+  <circle cx="51" cy="26" r="2.2" fill="#ffffff" fill-opacity=".92"/>
+</svg>

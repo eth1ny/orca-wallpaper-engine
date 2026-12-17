@@ -1,0 +1,13 @@
+node_modules/
+.env*
+*.log
+*.bak
+*.asar
+*.orca-we-tmp
+runtime/.*.json
+runtime/renderer.bundle.js
+engine/lib/client.js
+engine/packages/*/lib/client.*.js
+.orca-wallpaper-engine/
+.DS_Store
+Thumbs.db

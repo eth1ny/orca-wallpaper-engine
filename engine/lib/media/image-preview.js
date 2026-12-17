@@ -1,0 +1,253 @@
+/**
+ * image-preview.js — 自定义上传**图片**的缩略图族（按需 ffmpeg 缩放 + 磁盘缓存 + 并发闸，
+ *）。
+ *
+ * ══ 为什么需要它 ══════════════════════════════════════════════════════════════
+ * 上传图片**不能直接把自己当 preview**（`/preview/<token>` = 原图）。壁纸库卡片只有
+ * 92px 高、列宽 ~120–160px，却让浏览器下载并解码一张 8064×5376（43 MP、17 MB）的原图；
+ * 一页 24 张就是 ~400 MB 传输 + 24 × 43 MP 解码（解码后 ~165 MB RGBA/张）⇒ 同一个渲染
+ * 进程里的整个 GUI（点击 / 滚动 / 重渲染）全部排队，表现为"翻到含大图那几页就卡死"。
+ *
+ * 缩略图把每张压到 ~10 KB 量级（320px 宽 JPEG），卡片只解 0.1 MP ⇒ 卡顿消失；
+ * 原图与 `/media` 一个字节都不动，点开播放仍是原画质。
+ *
+ * ══ 契约 ══════════════════════════════════════════════════════════════════════
+ * deps：
+ *   · pluginDataDir()      → 插件数据目录（缩略图落 `<它>/thumbs/`）
+ *   · ensureDirOnce(dir)   → memo 化的 mkdirSync（转码套件里那份共享实现）
+ *   · transcodeKit         → 只借 `resolveFfmpeg` / `spawnFfmpeg`（不自带供给链，避免成环）
+ *
+ * 返回面：`imageThumbDir()` · `imageThumbPath(abs)` · `ensureImagePreview(abs, opts)` ·
+ *         `warmImagePreviews(absList, logFn)` · `pruneImagePreviewCache()` · `IMAGE_PREVIEW_WIDTH`
+ * 另有模块级纯函数 `previewThumbSources(wallpapers, mediaMap)`：清单 → 可预热源图列表
+ *   （只认 `/preview/<token>[?v=]`、排除 `/video-preview/`、图片扩展名白名单、绝对路径去重）。
+ *
+ * 不变量：
+ *   · **缓存键含 size + mtime**：替换源图 ⇒ 键变 ⇒ 重新生成，不会把旧缩略图端出去。
+ *   · **同一个键的并发请求共享一次生成**（in-flight 表）：一页 24 张卡片会同时问同一个
+ *     源（兜底路径 / 重试），不合并就是 24 次 ffmpeg。
+ *   · **失败一律返回 null，绝不抛给路由**：调用方据此回落原图（换机器 / 没装 ffmpeg /
+ *     源文件是畸形图片都要能退化成"慢一点但可用"）。
+ *   · **产出判定是 spawn 正常返回**，不是"文件存在"——失败那次可能在盘上留 0 字节残片
+ *     （与 video-preview 同一条教训），拿它 rename 发布会留下永久坏图。
+ *   · **缩略图不放 `<cacheDir>/`**：那里会被 cache-prune 按体积/年龄扫，把缩略图当垃圾
+ *     清掉。它们是**派生但稳定**的资产（源图在就在），放插件数据目录。
+ *   · 本模块只 import `node:*` 与相对路径，**绝不** import `lib/index.js`（会成环）。
+ */
+
+import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+/**
+ * 缩略图宽度上限（px）。卡片最宽约 160 CSS px，按 2× 屏给到 320 —— 再大只是浪费带宽，
+ * 再小在高 DPI 上会糊。写进缓存键 ⇒ 以后调这个值会让旧缩略图自然失效（不会端糊图）。
+ */
+const IMAGE_PREVIEW_WIDTH = 320;
+/** 并发生成闸：一页 24 张同时打开时，别一次 spawn 24 个 ffmpeg 把机器压住。
+ *   环境变量可配（`DSH_WE_PREVIEW_CONCURRENCY`，clamp 1–8）；默认 **1**：
+ *   双并发才是 90% CPU 尖峰的来源，单并发 + 间歇 ~20-25%；验收线是「冷缓存滚动时
+ *   CPU 峰值 < 50%」—— 默认 2 与那条线自相矛盾。代价只是冷缓存首批略慢
+ *   （GIF 抽首帧实测 ~150ms/张），想更快清完仍可把闸放大。 */
+const IMAGE_PREVIEW_MAX_CONCURRENT = (() => {
+  const n = parseInt(process.env.DSH_WE_PREVIEW_CONCURRENCY || '', 10);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(8, n));
+})();
+/** 磁盘缓存上限（文件个数）。一张 ~10 KB ⇒ 512 个约 5 MB，足够一个几百张的库。 */
+const IMAGE_PREVIEW_CACHE_MAX = 512;
+/** 后台预热的张间呼吸间隔（毫秒）：串行 + 每张**真生成**后歇 100ms，把 ffmpeg 的持续占用
+ *  压到"桌面共存"水平（实测双并发才是 90% CPU 尖峰的来源；单并发 + 间歇 ~20-25%）。
+ *  `DSH_WE_PREVIEW_WARM_GAP_MS` 可调。 */
+const IMAGE_PREVIEW_WARM_GAP_MS = (() => {
+  const n = parseInt(process.env.DSH_WE_PREVIEW_WARM_GAP_MS || '', 10);
+  return Number.isFinite(n) && n >= 0 && n <= 5000 ? n : 100;
+})();
+/** 预热冷却期：一轮跑完后这个时间内不再重跑（重扫触发也跳过）——预热幂等，
+ *  但几百张 statSync 白跑也没意义。 */
+const IMAGE_PREVIEW_WARM_COOLDOWN_MS = 10 * 60 * 1000;
+/** 单轮预热条目上限（防异常大库把后台 ffmpeg 拖到分钟级）：超出的部分留给
+ *  按需路径（反正用户翻到哪张哪张会生成）。`DSH_WE_PREVIEW_WARM_MAX` 可调（0 = 不设限）。 */
+const IMAGE_PREVIEW_WARM_MAX = (() => {
+  const n = parseInt(process.env.DSH_WE_PREVIEW_WARM_MAX || '', 10);
+  return Number.isFinite(n) && n >= 0 ? n : 512;
+})();
+
+/**
+ * 清单 → 可预热的源图绝对路径。**只认卡片缩略图路由** `/preview/<token>`：
+ *   · `/video-preview/<token>` 走视频预览管线（token 指向**视频文件本身**），按图片预热只会
+ *     白抽一帧、落一个永远不会被服务的 thumbs 条目；
+ *   · URL 源（Bing / 直链）的 preview 带 `?v=<lastFetchedAt>` 版本号（lib/inventory.js 的
+ *     mediaVersion）⇒ 先剥 `?` / `#` 再查表，否则整类条目会被静默跳过、首开照旧现场生成；
+ *   · 扩展名白名单与 `/preview` 路由（packages/media-bridge/lib/routes/media-bytes.js）同口径：
+ *     非图片源路由本来就不做缩略图，这里也不该为它 spawn ffmpeg。
+ * 缺映射（已裁剪 / 失效）与非图片条目静默跳过；返回**绝对路径去重**后的列表。
+ * @param {{preview?: string|null}[]} wallpapers 清单条目（lib/inventory.js 的载荷）
+ * @param {Map<string, string>} mediaMap token → 绝对路径
+ * @returns {string[]}
+ */
+export function previewThumbSources(wallpapers, mediaMap) {
+  const out = [];
+  const seen = new Set();
+  for (const w of (Array.isArray(wallpapers) ? wallpapers : [])) {
+    if (!w || !w.preview) continue;
+    // 只认 `/preview/<token>`：`/video-preview/<token>` 里 "preview" 前面是 "-"，不匹配。
+    const m = /\/preview\/([A-Za-z0-9_-]+)(?:[?#]|$)/.exec(String(w.preview));
+    if (!m) continue;
+    const abs = mediaMap.get(m[1]);
+    if (!abs || seen.has(abs)) continue;
+    if (!/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(abs)) continue;
+    seen.add(abs);
+    out.push(abs);
+  }
+  return out;
+}
+
+export function createImagePreviewKit(deps) {
+  const { pluginDataDir, ensureDirOnce, transcodeKit } = deps;
+  const { resolveFfmpeg, spawnFfmpeg } = transcodeKit;
+
+  function imageThumbDir() { return ensureDirOnce(join(pluginDataDir(), 'thumbs')); }
+
+  /** 缓存路径：键 = 绝对路径 + size + mtime + 目标宽度（换源 / 换宽度都自然失效）。 */
+  function imageThumbPath(abs) {
+    let size = 0, mtime = 0;
+    try { const st = statSync(abs); size = st.size; mtime = Math.round(st.mtimeMs); } catch { /* ignore */ }
+    const key = createHash('sha256')
+      .update(String(abs) + '|' + size + '|' + mtime + '|ip1|' + IMAGE_PREVIEW_WIDTH)
+      .digest('hex').slice(0, 24);
+    return join(imageThumbDir(), 'ip_' + key + '.jpg');
+  }
+
+  let active = 0;
+  // 两列等待：**用户请求永远优先**（waiters），预热排在另一列（warmWaiters）。
+  // 闲时预热如果不让路，一次重扫会把几百个 warm 生成塞进同一列 FIFO，
+  // 用户此刻打开面板的真实缩略图请求就得排到队尾 —— "预热把首开变得更慢"。
+  // release 先派用户列，空了才轮到预热列；预热自身串行（见 warmImagePreviews），
+  // 于是预热稳态并发 = 1，且随时被用户请求插队。
+  const waiters = [];
+  const warmWaiters = [];
+  function acquire(warm) {
+    if (active < IMAGE_PREVIEW_MAX_CONCURRENT) { active += 1; return Promise.resolve(); }
+    return new Promise((resolve) => { (warm ? warmWaiters : waiters).push(resolve); });
+  }
+  function release() {
+    const next = waiters.shift() || warmWaiters.shift();
+    if (next) next(); else active -= 1;
+  }
+
+  const INFLIGHT = new Map();
+  /**
+   * 确保某个源图有缩略图，返回缩略图绝对路径；失败返回 null（调用方回落原图）。
+   * @param {string} abs 源图绝对路径
+   * @param {{warm?: boolean}} [opts] warm=true 走预热让路队列（用户请求优先）
+   */
+  async function ensureImagePreview(abs, opts) {
+    if (!abs) return null;
+    const warm = Boolean(opts && opts.warm);
+    let out;
+    try { out = imageThumbPath(abs); } catch { return null; }
+    if (existsSync(out)) return out;
+    const pending = INFLIGHT.get(out);
+    if (pending) return pending;
+    const job = (async () => {
+      await acquire(warm);
+      const tmp = out + '.tmp' + process.pid;
+      try {
+        if (existsSync(out)) return out; // 排队期间同键的兄弟已经产出
+        const ff = await resolveFfmpeg(null);
+        // 短边等比缩到 320 以内，保持偶数高度（JPEG 友好；`-2` 让 ffmpeg 自己取整）。
+        // `-update 1` + image2：单帧输出；`-q:v 5` 约 10 KB/张（320px）。
+        await spawnFfmpeg(ff, [
+          '-y', '-hide_banner', '-nostdin',
+          '-i', abs,
+          '-frames:v', '1', '-an',
+          '-vf', `scale='min(${IMAGE_PREVIEW_WIDTH},iw)':-2`,
+          '-q:v', '5',
+          '-update', '1', '-f', 'image2', tmp,
+        ], 60 * 1000, {});
+        if (!existsSync(tmp)) return null;
+        renameSync(tmp, out);
+        return out;
+      } catch {
+        try { unlinkSync(tmp); } catch { /* ignore */ }
+        return null;
+      } finally {
+        release();
+      }
+    })();
+    INFLIGHT.set(out, job);
+    const cleanup = () => { if (INFLIGHT.get(out) === job) INFLIGHT.delete(out); };
+    job.then(cleanup, cleanup);
+    return job;
+  }
+
+  /** 按文件个数裁剪（mtime-LRU）；删掉最旧的，保留最近的。 */
+  function pruneImagePreviewCache() {
+    let names;
+    try { names = readdirSync(imageThumbDir()); } catch { return; }
+    const files = names.filter((n) => n.startsWith('ip_') && n.endsWith('.jpg'));
+    if (files.length <= IMAGE_PREVIEW_CACHE_MAX) return;
+    const ranked = files.map((n) => {
+      const p = join(imageThumbDir(), n);
+      let mtime = 0; try { mtime = statSync(p).mtimeMs; } catch { /* keep 0 */ }
+      return { p, mtime };
+    }).sort((a, b) => b.mtime - a.mtime);
+    for (const f of ranked.slice(IMAGE_PREVIEW_CACHE_MAX)) {
+      try { unlinkSync(f.p); } catch { /* ignore */ }
+    }
+  }
+
+  let lastWarmAt = 0;
+  // 单飞：同一时刻只允许一轮。今天唯一的调用方（清单 rescan，见 lib/inventory.js）已被
+  // rescanOnce 单飞，这里再兜一层 —— 将来多一个调用方也不会把"稳态并发 = 1"变成 2。
+  let warmRound = null;
+  /**
+   * 后台串行预热：把清单里这批源图的缩略图提前生成好，面板第一次打开就是热态。
+   * 串行、走**让路队列**（用户请求永远优先）、**真生成**一张才歇 GAP 毫秒；
+   * `DSH_WE_PREVIEW_WARM=0` 可整体关闭。单张失败静默 —— 预热是优化，坏一张不该打断整轮。
+   * @param {string[]} absList 源图绝对路径（调用方已去重；本函数只对缺缩略图的条目 spawn）
+   * @param {(msg: string) => void} [logFn]
+   * @returns {Promise<number>} 本轮**真生成**的张数（已热条目不计，也不占呼吸间隔）
+   */
+  async function warmImagePreviews(absList, logFn) {
+    if (process.env.DSH_WE_PREVIEW_WARM === '0') return 0;
+    if (!Array.isArray(absList) || absList.length === 0) return 0;
+    if (warmRound) return 0;
+    // 冷却期内（上一轮刚跑完）直接跳过：预热是幂等的，但没必要这么密。
+    if (Date.now() - lastWarmAt < IMAGE_PREVIEW_WARM_COOLDOWN_MS) return 0;
+    const capped = IMAGE_PREVIEW_WARM_MAX > 0 ? absList.slice(0, IMAGE_PREVIEW_WARM_MAX) : absList;
+    const total = capped.length;
+    const round = (async () => {
+      let generated = 0;
+      let i = 0;
+      try {
+        for (const abs of capped) {
+          i += 1;
+          // 先判是否已热：已热条目**不计生成数、也不呼吸**。否则一次全热的（上一轮刚跑完、
+          // 只是过了冷却期的）重扫要白等 N×100ms —— 512 张 ≈ 51s，日志还会谎报满值。
+          let hot = false;
+          try { hot = existsSync(imageThumbPath(abs)); } catch { /* 判不了就当冷的 */ }
+          const out = await ensureImagePreview(abs, { warm: true }).catch(() => null);
+          if (!hot && out) generated += 1;
+          if (!hot && out && i < total && IMAGE_PREVIEW_WARM_GAP_MS > 0) {
+            await new Promise((resolve) => { setTimeout(resolve, IMAGE_PREVIEW_WARM_GAP_MS); });
+          }
+        }
+      } finally {
+        lastWarmAt = Date.now();
+      }
+      if (typeof logFn === 'function' && generated > 0) {
+        try { logFn(`[image-preview] warmed ${generated}/${total} thumbnails`); } catch { /* ignore */ }
+      }
+      return generated;
+    })();
+    warmRound = round;
+    try { return await round; } finally { if (warmRound === round) warmRound = null; }
+  }
+
+  return {
+    imageThumbDir, imageThumbPath, ensureImagePreview, warmImagePreviews, pruneImagePreviewCache,
+    IMAGE_PREVIEW_WIDTH, IMAGE_PREVIEW_CACHE_MAX,
+  };
+}

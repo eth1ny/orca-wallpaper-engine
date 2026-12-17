@@ -1,0 +1,217 @@
+/**
+ * 「系统」页签的节渲染器（从 src/panel-tabs.js 按域拆出）：浏览 / 兼容 / 适配器 /
+ * 缓存 / 诊断。renderAdvancedTab 仍在组装点，按顺序调这五节。
+ * 本节渲染器从 src/panel-tabs.js 按域搬出，函数体逐字未改；内联顺序见 scripts/build-client.mjs（排在组装点之前）。
+ */
+  function renderAdvancedBrowsingSection(ctx) {
+    const { onLayoutChange, sel } = ctx;
+    return React.createElement(React.Fragment, null,
+      // ── 浏览方式：紧凑 CD 架 vs 常规分页网格 ──
+      // 与 Edge 兼容、适配目标合并在同一张常规卡片内（renderAdvancedTab 统一包裹）。
+      switchRow(weT("紧凑布局"), sel.pickerLayout === "classic", (e) => onLayoutChange(e.target.checked ? "classic" : "fixed"), {
+        hint: sel.pickerLayout === "classic" ? weT("CD 架：层叠 + 一页到底") : weT("常规网格 · 分页"),
+        tooltip: weT("紧凑 CD 架：层叠 + 一页到底"),
+      }),
+    );
+  }
+
+  function renderAdvancedCompatSection(ctx) {
+    const { onEdgeCompatChange, sel } = ctx;
+    return React.createElement(React.Fragment, null,
+      // Edge 兼容渲染开关：仅在 Edge 中生效（canvas 渲染，避免浏览器自带的
+      // 「下载 / 投屏」悬浮工具栏）。
+      switchRow(weT("Edge 兼容"), sel.edgeCompat !== false, (e) => onEdgeCompatChange(e.target.checked), {
+        hint: weT("Edge 下视频壁纸走 canvas 渲染"),
+        tooltip: weT("Edge 兼容：视频壁纸改用 canvas 渲染，避免浏览器自带的「下载 / 投屏」悬浮工具栏；关闭则始终使用原生 <video>"),
+      }),
+    );
+  }
+
+  function renderAdvancedAdapterSection(ctx) {
+    const { onAdapterTarget, sel } = ctx;
+    return React.createElement(React.Fragment, null,
+      React.createElement("div", { className: "we-picker__ctl" },
+        ctlText(weT("适配目标"), weT("自动检测 · 手选可覆盖"),
+          weT("适配目标决定四件事：网页壁纸载荷走哪个源（有无能力头栅栏）、桌面壳材质规则是否生效、窗口失焦暂停是否适用、面板哪些行可用。默认自动检测，检测不准时可手选覆盖（手选优先）。")),
+        React.createElement("select", {
+          className: "we-picker__select",
+          value: ADAPTER_TARGET_VALUES.includes(sel.adapterTarget) ? sel.adapterTarget : "auto",
+          onChange: onAdapterTarget,
+          "aria-label": weT("适配目标"),
+        },
+          ADAPTER_TARGET_VALUES.map((t) =>
+            React.createElement("option", { key: t, value: t }, ADAPTER_LABELS[t] || t)),
+        ),
+      ),
+      // 状态行只反映**检测**（与手选无关），且必须与宿主 mediaOriginNeeded 的
+      // 三分支逐条对齐 —— 否则文案会说错载荷到底走哪个源：栅栏 ⇒ 独立媒体源；
+      // 无栅栏的桌面形态（Electron UA）**仍然**走独立媒体源（安全默认）；只有
+      // 原生浏览器才走应用源。desktop/fence 取自 adapterCaps（最终目标 + 上报）。
+      React.createElement("div", { className: "we-picker__hint", key: "adapter-detected" },
+        weT("检测到：{target}{suffix}", {
+          target: weT(adapterDetectedLabel()),
+          suffix: adapterCaps().fence
+            ? weT(" · 有能力头栅栏（网页壁纸走独立媒体源）")
+            : adapterCaps().desktop
+              ? weT(" · 无栅栏的桌面形态（网页壁纸仍走独立媒体源）")
+              : weT(" · 无栅栏（网页壁纸走应用源）"),
+        })),
+      adapterMismatchWarning() && React.createElement("div", { className: "we-picker__hint", key: "adapter-warn" },
+        adapterMismatchWarning()),
+    );
+  }
+
+  function renderAdvancedCacheSection(ctx) {
+    const { onCacheDirDraft, onCancelEditCacheDir, onStartEditCacheDir, sel,
+      onCacheDirBrowseInput, onCacheDirBrowseGo, onCacheDirBrowseEnter, onCacheDirBrowseUp, onPickCacheDir, onCloseCacheDirBrowse } = ctx;
+    const browse = sel.cacheDirBrowse;
+    return React.createElement(React.Fragment, null,
+    // ── 缓存位置：转码产物 / faststart 变体 / 静态帧 / 预览图 / 媒体桥缓存都是**可再生**的
+    //    大块文件（本机实测到 GB 级），默认落在插件数据目录 —— Windows 上那个目录仍在 C 盘
+    //    用户目录下，这正是「C 盘洁癖」的触发点。持久化在宿主 config.json 的 cacheDir，
+    //    经 /cache-dir 端点读写；显示值一律取宿主返回的**解析链答案**（设了
+    //    `DSH_WE_CACHE_DIR` 时它与用户填的值不同 —— 那是环境变量覆盖，不是保存失败）。──
+    React.createElement("div", { className: "we-picker__section" },
+      React.createElement("div", { className: "we-picker__section-head" },
+        React.createElement("span", { className: "we-picker__section-label" }, weT("缓存位置")),
+      ),
+      React.createElement("div", { className: "we-picker__uploads" },
+      React.createElement("div", { className: "we-picker__row" },
+        React.createElement("span", { className: "we-picker__hint we-picker__label" }, weT("缓存目录")),
+        React.createElement("span", {
+          className: "we-picker__uploads-path",
+        }, sel.inventory.cacheDir || "—"),
+        React.createElement("button", {
+          className: "we-picker__btn", type: "button",
+          disabled: sel.cacheDirBusy,
+          onClick: onStartEditCacheDir,
+        }, weT("更改")),
+      ),
+      // 目录浏览器开着时草稿行让位（地址栏就在浏览器里，两行输入框互相打架）；
+      // 选中后浏览器收起、草稿行带着填好的路径回来，保存/迁移语义不变。
+      sel.editingCacheDir && !browse && React.createElement("div", { className: "we-picker__row" },
+        React.createElement("input", {
+          className: "we-picker__text", type: "text",
+          value: sel.cacheDirDraft,
+          placeholder: weT("绝对路径，如 D:\\WallpaperEngineCache"),
+          onInput: onCacheDirDraft,
+          onKeyDown: (e) => {
+            if (e.key === "Enter") changeCacheDir(sel.cacheDirDraft, true);
+            if (e.key === "Escape") onCancelEditCacheDir();
+          },
+        }),
+        React.createElement("button", {
+          className: "we-picker__btn", type: "button",
+          disabled: sel.cacheDirBusy,
+          onClick: () => changeCacheDir(sel.cacheDirDraft, true),
+        }, weT("保存")),
+        React.createElement("button", {
+          className: "we-picker__btn", type: "button",
+          onClick: onCancelEditCacheDir,
+        }, weT("取消")),
+      ),
+      // 目录浏览器：宿主列目录（GET /cache-dir/browse），这里只管点着进出 ——
+      // 客户端不做路径拼接，条目的 path 原样回传问下一级。选中 = 把地址栏（或最后
+      // 到达的一级）填进草稿，走既有保存链。
+      browse && React.createElement("div", { className: "we-dirpick" },
+        React.createElement("div", { className: "we-dirpick__bar" },
+          React.createElement("input", {
+            className: "we-picker__text we-dirpick__path", type: "text",
+            value: browse.display || "",
+            placeholder: weT("绝对路径，如 D:\\WallpaperEngineCache"),
+            onInput: onCacheDirBrowseInput,
+            onKeyDown: (e) => {
+              if (e.key === "Enter") onCacheDirBrowseGo();
+              if (e.key === "Escape") onCloseCacheDirBrowse();
+            },
+          }),
+          React.createElement("button", {
+            className: "we-picker__btn", type: "button",
+            disabled: !browse.parent || browse.loading,
+            title: weT("上一级"),
+            onClick: onCacheDirBrowseUp,
+          }, weT("上一级")),
+        ),
+        React.createElement("div", { className: "we-dirpick__chips" },
+          React.createElement("button", {
+            className: "we-picker__btn we-dirpick__chip", type: "button",
+            disabled: browse.loading,
+            onClick: () => onCacheDirBrowseEnter(""),
+          }, weT("此电脑")),
+          browse.home && React.createElement("button", {
+            className: "we-picker__btn we-dirpick__chip", type: "button",
+            disabled: browse.loading,
+            onClick: () => onCacheDirBrowseEnter(browse.home),
+          }, weT("主目录")),
+          sel.inventory.cacheDir && React.createElement("button", {
+            className: "we-picker__btn we-dirpick__chip", type: "button",
+            disabled: browse.loading,
+            onClick: () => onCacheDirBrowseEnter(sel.inventory.cacheDir),
+          }, weT("当前缓存位置")),
+        ),
+        React.createElement("div", { className: "we-dirpick__list" },
+          browse.loading && React.createElement("div", { className: "we-dirpick__empty" },
+            weT("正在读取目录…")),
+          !browse.loading && browse.error && React.createElement("div", { className: "we-picker__error" },
+            browse.error),
+          !browse.loading && !browse.error && !browse.dirs.length && React.createElement("div", { className: "we-dirpick__empty" },
+            weT("没有子目录")),
+          !browse.loading && browse.dirs.map((d, i) => {
+            // 条目形状防御：宿主契约是 { name, path }，但万一拿到裸字符串（服务端形态
+            // 漂移）也能渲染出名字、点进去 —— 空行比报错更难排查。
+            const label = typeof d === "string" ? d : String((d && d.name) || (d && d.path) || "");
+            const path = typeof d === "string" ? d : String((d && d.path) || "");
+            return React.createElement("button", {
+              key: path || label || i, type: "button", className: "we-dirpick__item",
+              title: path,
+              onClick: () => onCacheDirBrowseEnter(path),
+            }, label || "—");
+          }),
+        ),
+        browse.truncated && React.createElement("div", { className: "we-picker__hint" },
+          weT("目录项过多，仅显示部分")),
+        React.createElement("div", { className: "we-dirpick__foot" },
+          React.createElement("span", {
+            className: "we-picker__hint we-dirpick__sel", title: browse.display || "",
+          }, browse.display || "—"),
+          React.createElement("button", {
+            className: "we-picker__btn", type: "button",
+            disabled: browse.loading || !(String(browse.display || "").trim() || browse.path),
+            onClick: onPickCacheDir,
+          }, weT("选择此目录")),
+          React.createElement("button", {
+            className: "we-picker__btn", type: "button",
+            onClick: onCloseCacheDirBrowse,
+          }, weT("取消")),
+        ),
+      ),
+      React.createElement("div", { className: "we-picker__row" },
+        React.createElement("span", { className: "we-picker__hint" },
+          weT("已有缓存会迁移到新位置")),
+        React.createElement("span", { className: "we-picker__hint" },
+          weT("缓存可再生，随时可删")),
+      ),
+      sel.cacheDirNote && React.createElement("div", { className: "we-picker__hint" },
+        sel.cacheDirNote),
+      sel.cacheDirError && React.createElement("div", { className: "we-picker__error" },
+        sel.cacheDirError),
+      ),
+    ),
+    );
+  }
+
+  function renderAdvancedDiagSection(ctx) {
+    const { onToggleLiveDiag, sel } = ctx;
+    if ((sel.type !== "scene" && sel.type !== "web") || sel.sceneLive === false) return null;
+    return React.createElement(React.Fragment, null,
+      React.createElement("div", { className: "we-picker__subdivider", "aria-hidden": "true" }),
+      switchRow(
+        weT("live 诊断日志"), liveDiagVerbose(), onToggleLiveDiag, {
+          key: "scene-live-diag",
+          hint: weT("本会话有效 · 逐秒心跳读数"),
+          tooltip: weT("开启后每秒记录一次渲染页心跳读数（fps / running / 暂停原因）与准备、领养、判失败事件；同时写入浏览器控制台和宿主诊断缓冲（GET /wallpaper-engine/diag-log）。排查 live 掉帧/降级时用，平时关着。"),
+        }),
+    );
+  }
+
+export { renderAdvancedBrowsingSection, renderAdvancedCompatSection, renderAdvancedAdapterSection, renderAdvancedCacheSection, renderAdvancedDiagSection };

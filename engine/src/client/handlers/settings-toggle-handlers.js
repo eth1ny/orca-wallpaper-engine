@@ -1,0 +1,376 @@
+/**
+ * settings-toggle-handlers.js — 设置开关处理器（独立配置 / 场景实时 / 播放 / 系统），从 `src/client.js` 按族搬出，函数体逐字未改。
+ *
+ * 口径：本段含玻璃子项「独立配置」三函数，以及场景实时（开机延迟/帧率/自动画质/软渲染暂停）、播放倍速与限帧、镜像、适配目标、三种暂停与启动暂停、live 诊断开关。
+ *
+ * 契约：
+ *   1) 本文件不 import —— 构建期由 scripts/build-client.mjs 内联在正文之前，与正文同处一个扁平作用域；
+ *      函数体引用的 selection / setSetting / setTransient / emit / weT 等自由名由正文与其它内联模块提供。
+ *   2) 搬移只改了"声明住哪"：正文逐字节来自拆前的 src/client.js 对应区间。
+ *   3) 顶层只有函数声明：不读正文的 const、不挂监听 ⇒ 无 TDZ 风险。
+ */
+// ⚠️ 只有 `glassMode` 一个键：能读自己的值这件事，由"注册表 params ↔ 接线点"（守卫 ④）
+//    与"写了必须被 CSS 读到"（⑬）保证。
+function onToggleChildIndependent(id, on) {
+  const next = Object.assign({}, selection.glassMode);
+  if (on) next[id] = "custom"; else delete next[id];
+  setSetting("glassMode", next);
+  emit();
+}
+/** 某一个子项的「独立配置」是否已开（**只看模式**）。 */
+function childIndependentOn(id) {
+  return !!(selection.glassMode && selection.glassMode[id] === "custom");
+}
+// 子 UI 独立参数：写它自己的键。键名优先取描述符 `params[p].key`（既有面的键不是
+// 派生名，如 sidebarContentAlpha），没有描述符时才回落到 childGlassKey。
+// ⚠️ 必须把 SliderRow 的第二参 `live` 透传下去：拖动期只写值 + applyEffects，不 emit；
+//    否则卡片滑杆每格都全量重渲染 + 落盘去抖，和全局滑杆手感完全不同（实测）。
+// ⚠️ **参数只在 custom 档生效**（v10 的 `glassValue`：inherit 读全局 / off 读最实）。
+//    侧栏「详细玻璃调节」的胶囊行是**旧"值即状态"时代**留下的，没有独立配置开关 ⇒ 一调
+//    参数就必须把该面推进 custom，否则写进去的值被 inherit 档忽略、控件变成死旋钮
+//    （实测：侧栏拖「胶囊雾化」30px，画面仍是 8px）。其余调用点（卡片 / 独立配置行）
+//    本来就只在 custom 档渲染；已经是 custom 时不写第二次。
+function onGlassChildParam(id, param, value, live) {
+  const s = typeof GLASS_SURFACES !== "undefined"
+    ? GLASS_SURFACES.find((x) => x.id === id)
+    : null;
+  const key = (s && s.params && s.params[param] && s.params[param].key) || childGlassKey(id, param);
+  const mode = selection.glassMode;
+  if (s && s.params && s.params[param] && (!mode || mode[id] !== "custom")) {
+    setSetting("glassMode", Object.assign({}, mode, { [id]: "custom" }));
+  }
+  commitLiveSetting(key, value, live === true);
+}
+
+// ── 面级三态切换（「其他区域玻璃」卡片用）────────────────────────────────────
+/**
+ * 一个玻璃面的身份：从 schema 描述符派生（不再手写第二张表）。
+ * `GLASS_SURFACES` 随 schema 内联在同一作用域；策略 / 原生挡 / 参数 / seed 都写在描述符里。
+ */
+function glassZoneSpec(id) {
+  const s = typeof GLASS_SURFACES !== "undefined"
+    ? GLASS_SURFACES.find((x) => x.id === id)
+    : null;
+  if (!s) return null;
+  return {
+    policy: s.policyId || null,
+    native: id === "conversation" ? "thinkingNative" : null,
+    params: Object.keys(s.params || {}),
+    keys: Object.fromEntries(Object.entries(s.params || {}).map(([p, v]) => [p, v.key])),
+    follow: s.followValues || null,
+    seed: s.seed || null,
+  };
+}
+/** 该面当前的有效模式（把「策略原生 / 原生挡」也折算成 off）。 */
+function glassZoneModeOf(spec, id) {
+  const rec = selection.glassMode;
+  const stored = rec && rec[id];
+  if (stored === "off" || stored === "custom") return stored;
+  if (spec.policy && selection.glassSurfacePolicy
+    && selection.glassSurfacePolicy[spec.policy] === "native") return "off";
+  if (spec.native && selection[spec.native] === true) return "off";
+  return "inherit";
+}
+/** 首次进入「自定义」的 seed：从当前跟随的有效值反算（与 writer 曲线同源，见 P2 等价性判据）。 */
+function glassZoneSeed(id, spec) {
+  if (spec.follow) return Object.assign({}, spec.follow);
+  const gA = Number(selection.glassAlpha) || 0;
+  const gB = Number(selection.blur) || 0;
+  const out = {};
+  if (spec.seed === "panel") { out.transparency = gA; out.blur = gB; }
+  else if (spec.seed === "content") { out.transparency = gA; }
+  else if (spec.seed === "overlay-hover") {
+    const a = Math.min(0.65, Math.max(0.45, 0.45 + (1 - gA / 100) * 0.2));
+    out.transparency = Math.round((1 - a) * 100); out.blur = gB;
+  } else if (spec.seed === "overlay-file") {
+    const a = Math.min(1, Math.max(0.25, gA / 100 || 0.8));
+    out.transparency = Math.round((1 - a) * 100); out.blur = gB;
+  } else if (spec.seed === "chat") {
+    out.fidelity = Number(selection.glassFidelity);
+    // ⚠️ 底色**故意不 seed**：`conversationColor` 是**单值**（同一色喂给浅/深两支），而
+    // 跟随态是按主题分取的 `glassColor` 对。取 light 侧写进去 ⇒ 深色主题下点「自定义」
+    // 会把 dark 支从深色玻璃色改成浅色（实测 #0d1524 → #ffffff，正是本 PR 想消灭的跳变）。
+    // 留空 = 自定义仍跟随主题对（`hasOwnValue("") === false`），用户自己点色板才分叉。
+  }
+  return out;
+}
+/**
+ * 「这个面用谁的参数」三态：off / follow / custom。
+ *
+ * 为什么收成一个处理器：若每张卡各拼一遍（mode + 参数 + 策略），一次点「关闭」
+ * 要写 2–3 个键、发 2–3 次 emit —— 每次 emit 都跑全量 applyEffects + 整棵面板重渲染，
+ * 中间还会闪现"mode 已改、参数未改"的半态。这里一次算好补丁、一次落盘、一次 emit。
+ *
+ * 语义：
+ *   · 有策略的面：off = policy native，其余 = auto；参数不动（可逆）
+ *   · 对话框：off = thinkingNative，其余 = false（「正文原生」是它的关法）
+ *   · 其余面（含胶囊）：off = `glassMode[id]='off'`（第三态），参数不动
+ *   · 进入 custom：从跟随的有效值 seed，避免"点自定义就跳变"。
+ *     ⚠️ 这是**每次**从跟随回来都会发生（不是"只有第一次"）：跟随 → 自定义会把上次存下的
+ *     自定义参数覆盖成当前跟随值。取舍是刻意的 —— 保证"点自定义那一刻画面不跳"优先于
+ *     "保留上次调参"；与 off → custom 的"参数原样保留"（只在参数全为零的旧归零态才 seed）
+ *     是两条不同的语义，别把这里的「每次」当成笔误。
+ */
+function onGlassZoneMode(id, mode) {
+  const z = glassZoneSpec(id);
+  if (!z) return;
+  const prev = glassZoneModeOf(z, id);
+  const m = mode === "custom" ? "custom" : (mode === "off" ? "off" : "inherit");
+  const nextMode = Object.assign({}, selection.glassMode);
+  const patch = {};
+  if (z.policy) {
+    patch.glassSurfacePolicy = Object.assign({}, selection.glassSurfacePolicy,
+      { [z.policy]: m === "off" ? "native" : "auto" });
+  }
+  if (z.native) patch[z.native] = m === "off";
+  if (m === "custom") nextMode[id] = "custom";
+  else if (m === "off" && z.params.length && !z.policy && !z.native) nextMode[id] = "off";
+  else delete nextMode[id];
+  // 首次从「跟随」进入自定义（或旧档里 off 的参数全为 0）⇒ 按跟随的有效值 seed。
+  const numericZero = z.params.length > 0 && z.params.every((p) => {
+    const v = selection[z.keys[p]];
+    return v === undefined || v === null || v === "" || Number(v) === 0;
+  });
+  if (m === "custom" && (prev === "inherit" || (prev === "off" && numericZero))) {
+    const seed = glassZoneSeed(id, z);
+    for (const p of Object.keys(seed)) {
+      if (z.params.includes(p)) patch[z.keys[p]] = seed[p];
+    }
+  }
+  patch.glassMode = nextMode;
+  for (const k of Object.keys(patch)) setSetting(k, patch[k]);
+  emit();
+}
+
+/** 「全部跟随全局」：把一批面的策略 / 原生挡 / 独立模式一次收回跟随态（同样只发一次 emit）。 */
+function onGlassZonesFollowAll(ids) {
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (!list.length) return;
+  const nextMode = Object.assign({}, selection.glassMode);
+  const policy = Object.assign({}, selection.glassSurfacePolicy);
+  const patch = {};
+  for (const id of list) {
+    const z = glassZoneSpec(id);
+    if (!z) continue;
+    if (z.policy) policy[z.policy] = "auto";
+    if (z.native) patch[z.native] = false;
+    delete nextMode[id];
+  }
+  patch.glassMode = nextMode;
+  patch.glassSurfacePolicy = policy;
+  for (const k of Object.keys(patch)) setSetting(k, patch[k]);
+  emit();
+}
+// 场景 / 网页实时渲染的总开关就是**显式重试入口**：除写设置外还要清空全部失败记忆
+//（含**会话内**的传输类软失败 —— 它不在设置里），并重建层与音频互斥态。
+// 五件事必须一起发生，所以它是一个处理器，而不是渲染器里的五行。
+function onToggleSceneLive(e) {
+  setSetting("sceneLive", e.target.checked);
+  setSetting("sceneLiveFailures", {});
+  prepareLiveTimeouts.clear(); // 准备期 live 超时冷却一并清零
+  clearLiveSessionFailures();  // 会话内的传输类软失败同样要清
+  syncLayers();                // key 的 live 段变化 → 层重建（升级/降级）
+  syncSceneAudio(selection);   // 音频互斥状态随形态切换
+  emit();
+}
+function onLiveBootDelay(secs) { setSetting("liveBootDelay", secs); emit(); }
+function onSceneLiveFps(f) { setSetting("sceneLiveFps", f); syncLayers(); emit(); }
+// 自动画质开关：值进渲染页 URL（autoq=0）⇒ 必须重建层（syncLayers）。
+// ⚠️ switchRow 走 React 委托，onChange 收到的是**合成事件**——这里若写 `v === true`
+// （v 是事件对象）恒为 false ⇒ 开关只能写 false（"能关不能开"）。与 onTitlebarGlass /
+// onPauseOnHidden 等同款，取 e.target.checked。
+function onSceneAutoQuality(e) { setSetting("sceneAutoQuality", e.target.checked === true); syncLayers(); emit(); }
+// 软件渲染兜底：关掉即恢复「软渲染也照跑实时」，下次 sync 会把暂停态解除。
+function onSceneSoftRenderPause(e) { setSetting("sceneSoftRenderPause", e.target.checked === true); syncLayers(); emit(); }
+// 场景画质档（auto / native）决定 iframe URL 里的 resources / renderDpr ⇒ 必须重建层。
+function onSceneRenderQuality(v) { setSetting("sceneRenderQuality", v === "native" ? "native" : "auto"); syncLayers(); emit(); }
+// 原始画质档的 DPR 上限（0.75 / 1 / 1.5），同样决定 iframe URL ⇒ 重建层。
+function onSceneRenderDpr(v) {
+  const n = Number(v);
+  setSetting("sceneRenderDpr", [0.75, 1, 1.5].includes(n) ? n : 1);
+  syncLayers(); emit();
+}
+// 抗锯齿档（off / fxaa / msaa2 / msaa4）：值进渲染页 URL（`aa=`）⇒ 必须重建层。
+// 白名单来自 schema 的 SCENE_ANTIALIASING_VALUES（与引擎 AntiAliasingMode 同集）；
+// 未知值回落 off —— 与渲染页的回落口径一致，写脏值不会让画面停在一个引擎不认的档。
+function onSceneAntiAliasing(v) {
+  setSetting("sceneAntiAliasing", SCENE_ANTIALIASING_VALUES.includes(v) ? v : "off");
+  syncLayers(); emit();
+}
+function onPlaybackRate(rate) { setSetting("playbackRate", rate); emit(); }
+function onFpsCap(cap) {
+  // 大文件档停用抽帧转码：保留 fpsCap 原值供切回 512MB 后恢复，但不接受新请求。
+  if (!uploadLimitIsDefault(selection.uploadMaxBytes)) { emit(); return; }
+  // 用户主动改上限：这一轮抽帧升级允许当场换源（自动触发的那一轮不允许，见 upgradeByUser）。
+  try { noteFpsCapChange(); } catch { /* ignore */ }
+  setSetting("fpsCap", cap);
+  refreshMediaInfo(true);
+  emit();
+}
+// 单文件上限：固定字节档位。大文件档放大上传入口并停用整片抽帧转码；
+// fpsCap 设置本身原样保留，切回 512MB 后自然恢复。降低档位只禁止超限壁纸选择，不删文件。
+async function onUploadMaxBytes(bytes) {
+  const next = Number(bytes);
+  if (!UPLOAD_LIMIT_VALUES.includes(next) || selection.uploadMaxBytes === next) return;
+  setSetting("uploadMaxBytes", next);
+  // 盘上的值才是宿主路由的判据：立即落盘并等这一轮（含已排队的下一轮）PUT 完成。
+  // 不能只发不等 —— 切回 512MB 时 /media-info、/transcoded 会抢在 PUT 前撞旧档位的 409 门控。
+  let persisted = null;
+  try { if (typeof flushPersist === "function") persisted = flushPersist(); } catch { /* 下一次写盘仍会带上新档位 */ }
+  if (!uploadLimitIsDefault(next)) {
+    try { abortTranscodeUpgrade(); } catch { /* ignore */ }
+    if (typeof disableVideoTranscodeState === "function") disableVideoTranscodeState();
+    try {
+      const layer = document.getElementById(LAYER_ID);
+      const video = layer && layer.querySelector && layer.querySelector("video");
+      if (video && video.dataset && video.dataset.weTranscoded) revertTranscodedVideo(video);
+    } catch { /* ignore */ }
+    // 收禁立即反映到 UI；恢复方向必须等盘上的档位也回到 512MB 才 emit，避免提前触发转码。
+    emit();
+  }
+  if (persisted && typeof persisted.then === "function") { try { await persisted; } catch { /* ignore */ } }
+  // 会重算选择：当前视频若超过新上限会被拦下并留下 blockedNote；同时 applyEffects/emit
+  // 让转码策略生效：禁用时取消在途 ffmpeg；切回默认时按保留的 fpsCap 重试（此时新档位已落盘）。
+  if (typeof revalidateSelection === "function") revalidateSelection();
+  else emit();
+}
+function onFlip(e) { setSetting("flip", e.target.checked); emit(); }
+function onAdapterTarget(e) { setSetting("adapterTarget", e.target.value); emit(); }
+function onPauseOnHidden(e) { setSetting("pauseOnHidden", e.target.checked); emit(); }
+function onPauseOnBlur(e) { setSetting("pauseOnBlur", e.target.checked); emit(); }
+function onPauseOnBattery(e) { setSetting("pauseOnBattery", e.target.checked); emit(); }
+function onStartPaused(e) { setSetting("startPaused", e.target.checked); emit(); }
+// 实时壁纸播放时停用右栏模糊（#532 S2-1）：默认关，勾选才写 true；emit 后玻璃层重算门控。
+function onLiveGlassBlurYield(e) { setSetting("liveGlassBlurYield", e.target.checked === true); emit(); }
+function onToggleLiveDiag() { toggleLiveDiag(); emit(); }
+
+// ── Prismux 对标：四态主题模式（浅色/深色/外圆/内圆） / 六大主题基底 / 内圆玻璃 / 思考态动图处理器 ──
+function onThemeMode(mode) {
+  const next = (mode === "light" || mode === "dark") ? mode : "glass";
+  const nextInner = mode === "inner" ? true : (mode === "outer" ? false : null);
+  // 玻璃子包未跑：玻璃主题不可用，点它不生效（设置里也保持原样），由外观页的提示说明原因。
+  if (next === "glass" && typeof glassComponentAvailable === "function" && !glassComponentAvailable()) return;
+  const livePrevMode = (typeof glassThemeCurrentMode === "function" && glassThemeCurrentMode()) || selection.themeMode;
+  const wasGlass = selection.themeMode === "glass" || livePrevMode === "glass";
+  // 离开玻璃态：记住这次玻璃里的文字阴影选择，并把浅/深色恢复到进入玻璃前的值。
+  if (wasGlass && next !== "glass" && typeof glassThemeRememberTextShadow === "function") {
+    glassThemeRememberTextShadow(selection.textShadow === true);
+  }
+  setSetting("themeMode", next);
+  if (nextInner !== null) {
+    setSetting("glassInnerCornersBeta", nextInner);
+  }
+  // 从浅色切到外圆/内圆玻璃时：若玻璃明暗还是旧迁移遗留的 'auto'（跟随宿主偏好），
+  // 浅色写入宿主的 preference='light' 会把玻璃一起拉成白底（wallpaper-glass-light）；
+  // 收口回用户已有玻璃默认档 'dark'（仅当用户未显式选中浅色玻璃 'light'），恢复原有玻璃设置。
+  if (!wasGlass && next === "glass" && selection.glassScheme === "auto" && livePrevMode === "light") {
+    setSetting("glassScheme", "dark");
+  }
+  // 进入玻璃态：首次默认开文字阴影，之后恢复上次玻璃态里的选择（用户可以随时关，不再强制）。
+  if (!wasGlass && next === "glass" && typeof glassThemeEnterTextShadow === "function") {
+    glassThemeEnterTextShadow();
+  }
+  try { if (typeof flushPersist === "function") flushPersist(); } catch { /* ignore */ }
+  // 玻璃 = 宿主 theme 服务里注册的独立主题 id；浅/深 = 宿主原生偏好。统一走 glassThemeApply，
+  // 不借 theme-follow 的写入通道（那条通道是「随壁纸自动改」的让位记账，混用会把用户切换还回去）。
+  const applied = (typeof glassThemeApply === "function") ? glassThemeApply(next, { explicit: true }) : false;
+  if (!applied && typeof document !== "undefined" && document.body) {
+    document.body.setAttribute("data-we-theme-mode", next);
+  }
+  applyEffects();
+  emit();
+}
+function onGlassThemeBase(baseId) {
+  setSetting("glassThemeBase", String(baseId || "pure"));
+  applyEffects();
+  emit();
+}
+/**
+ * 玻璃主题的明暗档（隐藏高级项，默认 dark）。
+ * 两档在宿主里是两个 theme id（wallpaper-glass / wallpaper-glass-light），切档 = 换 setTheme 的目标 id；
+ * 同时把文字阴影记到旧档、按新档的默认/记忆恢复一次（浅色玻璃是深字，黑阴影会糊）。
+ */
+function onGlassScheme(next) {
+  // 'auto'（跟随宿主浅/深偏好）与 'light' 都算合法档，其余一律 dark —— 与 schema 默认同口径。
+  const scheme = (next === "light" || next === "auto") ? next : "dark";
+  if (selection && selection.glassScheme === scheme) return;
+  // 文字阴影记忆的搬家**不在这里做**：glassThemeApply 会按「上一次落的档 → 目标档」搬一次。
+  // 两处都搬会把旧档的记忆覆盖成新档的值（swap 是「先记旧档、再取新档」）。
+  setSetting("glassScheme", scheme);
+  try { if (typeof flushPersist === "function") flushPersist(); } catch { /* ignore */ }
+  const applied = (typeof glassThemeApply === "function") ? glassThemeApply("glass", { explicit: true }) : false;
+  if (!applied && typeof document !== "undefined" && document.body) {
+    document.body.setAttribute("data-we-theme-mode", "glass");
+  }
+  applyEffects();
+  emit();
+}
+function onGlassInnerCornersBeta(e) {
+  setSetting("glassInnerCornersBeta", e.target.checked === true);
+  applyEffects();
+  emit();
+}
+function onGlassBetaStatusDock(e) {
+  setSetting("glassBetaStatusDock", e.target.checked === true);
+  applyEffects();
+  emit();
+}
+function onToggleThinkingIndicator(enabled) {
+  setSetting("thinkingIndicatorEnabled", enabled === true);
+  // 关 ⇒ applyEffects 会走到 syncThinkingIndicatorRuntime 的 dispose 分支，立刻撤掉注入节点、还原原生。
+  applyEffects();
+  emit();
+}
+function onThinkingIndicatorMode(mode) {
+  setSetting("thinkingIndicatorMode", mode === "custom" ? "custom" : "default");
+  applyEffects();
+  emit();
+}
+function onThinkingIndicatorSize(px, live) {
+  const clamped = Math.max(28, Math.min(48, Math.round(Number(px) || 36)));
+  // 滑块拖动档（第二参 live=true）只写值 + 应用样式，不 emit：否则每格都跑一遍
+  // 字体探针 / 样式表 / scrim 回流 + 整棵面板重渲染（见 client.js 的 commitLiveSetting）。
+  // 抬手那一次（onChange）仍走完整路径，面板与思考态图标在放手时对齐。
+  commitLiveSetting("thinkingIndicatorSize", clamped, live === true);
+}
+function onThinkingIndicatorPixelCrisp(on) {
+  setSetting("thinkingIndicatorPixelCrisp", on === true);
+  applyEffects();
+  emit();
+}
+async function onUploadThinkingGif(file, dims) {
+  const rawType = String((file && file.type) || "").toLowerCase().trim();
+  const fname = String((file && file.name) || "").toLowerCase();
+  const ctype = (rawType === "image/gif" || rawType === "image/png" || rawType === "image/webp")
+    ? rawType
+    : (/\.png$/.test(fname) ? "image/png" : (/\.webp$/.test(fname) ? "image/webp" : "image/gif"));
+  const res = await apiFetch("/wallpaper-engine/thinking-gif", {
+    method: "POST",
+    headers: { "Content-Type": ctype },
+    body: file,
+    parse: "always",
+  });
+  const data = res && res.data ? res.data : {};
+  if (!res || !res.ok || !data.name) {
+    return { ok: false, error: hostFailureReason(res) };
+  }
+  const w = dims && dims.w ? dims.w : 0;
+  const h = dims && dims.h ? dims.h : 0;
+  const dimPart = (w > 0 && h > 0) ? (w + "×" + h + " · ") : "";
+  const meta = dimPart + formatThinkingBytes(Number(data.bytes) || file.size || 0);
+  setSetting("thinkingIndicatorFile", data.name);
+  setSetting("thinkingIndicatorMode", "custom");
+  setSetting("thinkingIndicatorMeta", meta);
+  if (w > 0 && h > 0 && w <= 64 && h <= 64) setSetting("thinkingIndicatorPixelCrisp", true);
+  applyEffects();
+  emit();
+  return { ok: true };
+}
+async function onResetThinkingGif() {
+  try { await apiDelete("/wallpaper-engine/thinking-gif"); } catch { /* ignore */ }
+  setSetting("thinkingIndicatorMode", "default");
+  setSetting("thinkingIndicatorFile", "");
+  setSetting("thinkingIndicatorMeta", "");
+  applyEffects();
+  emit();
+}

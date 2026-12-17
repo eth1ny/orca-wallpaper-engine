@@ -1,0 +1,36 @@
+{
+  "name": "orca-wallpaper-engine",
+  "version": "1.0.0",
+  "description": "Wallpaper Engine and liquid glass for Orca desktop, adapted from elysia395/dsh-wallpaper-engine.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:engine": "node engine/scripts/build-client.mjs",
+    "build": "node runtime/bundle-renderer.mjs",
+    "patch": "node scripts/patch-asar.mjs",
+    "unpatch": "node scripts/patch-asar.mjs --remove",
+    "status": "node scripts/status.mjs",
+    "verify": "node --test scripts/install.test.mjs && node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "dsh-plugin-wallpaper-engine": "file:engine",
+    "dsh-plugin-wallpaper-engine-composer-mascots": "file:engine/packages/composer-mascots",
+    "dsh-plugin-wallpaper-engine-fonts": "file:engine/packages/fonts",
+    "dsh-plugin-wallpaper-engine-fx": "file:engine/packages/fx",
+    "dsh-plugin-wallpaper-engine-glass": "file:engine/packages/glass",
+    "dsh-plugin-wallpaper-engine-mascot-avatar": "file:engine/packages/mascot-avatar",
+    "dsh-plugin-wallpaper-engine-media-bridge": "file:engine/packages/media-bridge",
+    "dsh-plugin-wallpaper-engine-parallax": "file:engine/packages/parallax",
+    "dsh-plugin-wallpaper-engine-seasonal": "file:engine/packages/seasonal",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "webwallgl": "^3.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.1.0"
+  }
+}
